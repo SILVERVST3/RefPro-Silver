@@ -1517,7 +1517,7 @@ void RefProEditor::showManageMenu()
     m.addItem (1, "Analyze audio files...");
     m.addItem (2, "Analyze folder...");
     m.addSeparator();
-    m.addItem (3, "Import target file...");
+    m.addItem (3, "Import target file (.rptarget / Tonal Balance .json)...");
     m.addItem (4, "Export current target...");
     if (proc.buildBusy.load()) { m.addSeparator(); m.addItem (5, "Cancel analysis"); }
 

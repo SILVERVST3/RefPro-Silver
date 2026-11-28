@@ -19,6 +19,7 @@ O áudio passa intacto; o plugin só mede.
 - **Capture**: salva a curva média atual como novo alvo (até 8, gravados no projeto)
 - Visualização em curva ou barras, médias de 3 s / 10 s / 30 s / música inteira (menu da engrenagem)
 - Extra Meters: curva rápida + valores numéricos em dB
+- **Importar alvos do Tonal Balance Control**: botão *...* → *Import target file* aceita os `.json` de alvo do TBC 2/3 que você já tem instalado (ex.: `C:\Program Files\iZotope\Tonal Balance Control 3\Target Curves\Pop.json`; pode selecionar vários). O espectro por bin de FFT é integrado nas mesmas bandas de 1/3 de oitava do analisador, então o alvo fica na mesma escala das capturas; a faixa low/high do TBC vira a faixa de tolerância (limitada a ±6 dB). O arquivo não traz Dynamics / Width / Vocal, então esses alvos usam os valores padrão. Nenhuma curva da iZotope é embutida no plugin
 
 ## Compilar no GitHub
 1. Crie um repositório e envie todo o conteúdo desta pasta (inclusive `.github/`).

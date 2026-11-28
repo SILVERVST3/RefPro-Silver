@@ -931,7 +931,16 @@ int RefProProcessor::importTargetFile (const juce::File& file)
     const auto v = juce::JSON::parse (file);
     if (! v.isObject()) return -1;
     const auto ce = v.getProperty ("centre", juce::var());
-    if (! ce.isArray() || ce.size() != rp::numBands) return -1;
+
+    if (! ce.isArray())    // não é um .rptarget: tenta o formato JSON do Tonal Balance Control
+    {
+        TargetData tb;
+        if (! Targets::fromTonalBalanceJson (v, tb)) return -1;
+        tb.name = file.getFileNameWithoutExtension();
+        return addTarget (tb);
+    }
+
+    if (ce.size() != rp::numBands) return -1;
     const auto to = v.getProperty ("tol", juce::var());
 
     TargetData t;
