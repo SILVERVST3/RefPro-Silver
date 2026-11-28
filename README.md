@@ -7,6 +7,8 @@ O áudio passa intacto; o plugin só mede.
 - Interface em tema **prata** com texto azul-marinho (painel de alvos e controles do EQ dinâmico na barra lateral, gráfico com regiões Low / Low-Mid / High-Mid / High, medidores embaixo)
 - Curva de referência **All-Purpose** com faixa de tolerância
 - Medidores de Análise: **Vocal Balance**, **Dynamics**, **Stereo Width**
+- **Loudness (LUFS)** segundo ITU-R BS.1770-4 / EBU R128: *Momentary* (400 ms), *Short-term* (3 s) e *Integrated* (gate absoluto -70 LUFS + relativo -10 LU). Conferido com os casos 1-4 do EBU Tech 3341 (erro ≤ 0,03 LU em 44,1/48/96 kHz). Mede no mesmo ponto da análise (Pre/Post-EQ) e também no modo áudio do sistema; *Reset analysis* zera o Integrated
+- **Correlation**: correlação estéreo de -1 (fase invertida) a +1 (mono); bolinha = valor instantâneo (~300 ms), traço = média da análise inteira (com *Extra Meters* o número aparece embaixo). A metade negativa fica em âmbar porque indica problema de fase / cancelamento em mono
 - **Equalizador de 10 bandas** (Bell, Low/High Shelf, Low/High Cut, Notch): dois cliques no gráfico criam uma banda, arraste o nó (freq/ganho), roda do mouse muda o Q, clique direito abre o menu. Botão *Equalizer* liga/desliga; na engrenagem, escolha analisar Pre-EQ ou Post-EQ
 - **Leveled View** (3º botão do cabeçalho): o alvo vira a linha de 0 dB e a música aparece como desvio dele; os nós do EQ usam a mesma escala, então dá para "empurrar" a curva até a linha 0
 - **Biblioteca de alvos**: busca, filtro de favoritos (coração), clique direito para favoritar, renomear, exportar ou apagar, até 32 alvos

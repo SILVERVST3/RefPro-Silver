@@ -288,6 +288,7 @@ void RefProProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& r : ride) r = RideBq {};
     for (auto& b : eq) b.resetStates();
     analyzer.prepare (sampleRate);
+    loudness.prepare (sampleRate);
 }
 
 bool RefProProcessor::startLoopback (juce::String& error)
@@ -299,8 +300,9 @@ bool RefProProcessor::startLoopback (juce::String& error)
     const bool ok = loopback.start ([this] (const float* l, const float* r, int n, double sr)
     {
         const juce::SpinLock::ScopedLockType lk (analyzerLock);
-        if (std::abs (sr - loopbackRate) > 0.5) { analyzer.prepare (sr); loopbackRate = sr; }
+        if (std::abs (sr - loopbackRate) > 0.5) { analyzer.prepare (sr); loudness.prepare (sr); loopbackRate = sr; }
         analyzer.process (l, r, n);
+        loudness.process (l, r, n, 2);
     }, err);
     if (! ok) { loopbackOn.store (false); error = juce::String (err); return false; }
     return true;
@@ -314,8 +316,9 @@ void RefProProcessor::stopLoopback()
     {
         const juce::SpinLock::ScopedLockType lk (analyzerLock);
         analyzer.prepare (currentSampleRate);
+        loudness.prepare (currentSampleRate);
     }
-    analyzer.requestReset();
+    resetAnalysis();
 }
 
 bool RefProProcessor::isBusesLayoutSupported (const BusesLayout& l) const
@@ -351,6 +354,7 @@ void RefProProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const float* l = buffer.getReadPointer (0);
         const float* r = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : l;
         analyzer.process (l, r, n);
+        loudness.process (l, r, n, buffer.getNumChannels());
     };
 
     if (! post) analyse();

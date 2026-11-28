@@ -2,6 +2,7 @@
 
 #include "Common.h"
 #include "Analyzer.h"
+#include "Loudness.h"
 #include "Targets.h"
 #include "Eq.h"
 #include "LoopbackCapture.h"
@@ -82,6 +83,8 @@ public:
 
     juce::AudioProcessorValueTreeState apvts;
     TonalAnalyzer analyzer;
+    LoudnessMeter loudness;                                   // LUFS (BS.1770) + correlação, no mesmo ponto de análise
+    void resetAnalysis() { analyzer.requestReset(); loudness.requestReset(); }
 
     // Modo "áudio do sistema": analisa o que toca no Spotify/YouTube (loopback WASAPI, só Windows). Não grava nada.
     bool startLoopback (juce::String& error);

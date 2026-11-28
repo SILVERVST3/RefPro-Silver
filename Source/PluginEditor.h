@@ -231,6 +231,9 @@ public:
 private:
     void timerCallback() override { repaint(); }
     void drawMeter (juce::Graphics&, juce::Rectangle<float> col, int kind, float dev, bool valid, const juce::String& hint) const;
+    void drawLoudness (juce::Graphics&, juce::Rectangle<float> r) const;
+    void drawCorrelation (juce::Graphics&, juce::Rectangle<float> r) const;
+    static constexpr float leftShare = 0.70f;    // parte do painel para Vocal Balance / Dynamics / Stereo Width
 
     RefProProcessor& proc;
     TonalAnalyzer& an;

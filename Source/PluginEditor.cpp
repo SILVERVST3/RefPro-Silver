@@ -847,8 +847,94 @@ MetersPanel::~MetersPanel() { stopTimer(); autoAttach.reset(); }
 
 void MetersPanel::resized()
 {
-    const float w = (float) getWidth() / 3.0f;
+    const float w = (float) getWidth() * leftShare / 3.0f;
     autoBtn.setBounds (juce::Rectangle<float> (w * 0.5f - 62.0f * s, 118.0f * s, 124.0f * s, 24.0f * s).toNearestInt());
+}
+
+// Loudness (BS.1770): Momentary / Short-term / Integrated em LUFS
+void MetersPanel::drawLoudness (juce::Graphics& g, Rectangle<float> r) const
+{
+    const auto& ld = proc.loudness;
+    const bool has = ld.hasLoudness.load();
+
+    g.setColour (Theme::text);
+    g.setFont (mkFont (15.0f * s));
+    g.drawText ("Loudness", r.withHeight (22.0f * s), juce::Justification::centredLeft);
+    g.setColour (Theme::dim);
+    g.setFont (mkFont (12.0f * s));
+    g.drawText ("LUFS", r.withHeight (22.0f * s), juce::Justification::centredRight);
+
+    auto fmt = [] (float v) { return v <= LoudnessMeter::silence + 1.0f ? juce::String ("--") : juce::String (v, 1); };
+    const float vals[3] = { ld.momentary.load(), ld.shortTerm.load(), ld.integrated.load() };
+    const char* names[3] = { "Momentary", "Short-term", "Integrated" };
+
+    const float cw = r.getWidth() / 3.0f, y = r.getY() + 26.0f * s;
+    for (int k = 0; k < 3; ++k)
+    {
+        auto c = Rectangle<float> (r.getX() + cw * (float) k, y, cw, 40.0f * s);
+        g.setColour (Theme::dim);
+        g.setFont (mkFont (11.5f * s));
+        g.drawText (names[k], c.withHeight (14.0f * s), juce::Justification::centred);
+        g.setColour (k == 2 ? Theme::teal : Theme::text);
+        g.setFont (mkFont ((k == 2 ? 19.0f : 17.0f) * s, k == 2));
+        g.drawText (has ? fmt (vals[k]) : juce::String ("--"), c.withTrimmedTop (14.0f * s), juce::Justification::centred);
+    }
+}
+
+// Correlação estéreo: -1 (fase invertida) .. 0 (sem relação) .. +1 (mono)
+void MetersPanel::drawCorrelation (juce::Graphics& g, Rectangle<float> r) const
+{
+    const auto& ld = proc.loudness;
+    const bool has = ld.hasCorrelation.load();
+    const float c = ld.correlation.load(), avg = ld.correlationAvg.load();
+
+    g.setColour (Theme::text);
+    g.setFont (mkFont (15.0f * s));
+    g.drawText ("Correlation", r.withHeight (22.0f * s), juce::Justification::centredLeft);
+    g.setColour (has && c < 0.0f ? Theme::amber : Theme::dim);
+    g.setFont (mkFont (14.0f * s, true));
+    g.drawText (has ? (c >= 0.0f ? "+" : "") + juce::String (c, 2) : juce::String ("--"),
+                r.withHeight (22.0f * s), juce::Justification::centredRight);
+
+    auto track = Rectangle<float> (r.getX() + 4.0f * s, r.getY() + 30.0f * s, r.getWidth() - 8.0f * s, 12.0f * s);
+    g.setColour (Theme::trackBg);
+    g.fillRoundedRectangle (track, track.getHeight() * 0.5f);
+    g.setColour (Theme::well.interpolatedWith (Theme::amber, 0.25f));      // metade negativa = problema de fase
+    g.fillRoundedRectangle (track.withWidth (track.getWidth() * 0.5f), track.getHeight() * 0.5f);
+    g.setColour (Theme::edge);
+    g.drawRoundedRectangle (track, track.getHeight() * 0.5f, 1.0f);
+    g.setColour (Theme::dim.withAlpha (0.6f));
+    g.drawVerticalLine ((int) track.getCentreX(), track.getY() - 3.0f * s, track.getBottom() + 3.0f * s);
+
+    g.setColour (Theme::dim);
+    g.setFont (mkFont (11.0f * s));
+    auto lab = Rectangle<float> (track.getX(), track.getBottom() + 3.0f * s, track.getWidth(), 14.0f * s);
+    g.drawText ("-1", lab, juce::Justification::centredLeft);
+    if (! (showValues && has)) g.drawText ("0", lab, juce::Justification::centred);   // com Extra Meters o centro mostra a média
+    g.drawText ("+1", lab, juce::Justification::centredRight);
+
+    if (! has) return;
+    auto xOf = [&] (float v) { return track.getCentreX() + juce::jlimit (-1.0f, 1.0f, v) * (track.getWidth() * 0.5f - 6.0f * s); };
+
+    // média da análise inteira: traço
+    g.setColour (Theme::teal);
+    g.fillRect (Rectangle<float> (xOf (avg) - 1.5f * s, track.getY() - 4.0f * s, 3.0f * s, track.getHeight() + 8.0f * s));
+
+    // valor instantâneo: bolinha
+    const float d = 14.0f * s, x = xOf (c);
+    g.setColour (Colour (0x66000000));
+    g.fillEllipse (x - d * 0.5f, track.getCentreY() - d * 0.5f + 1.5f, d, d);
+    g.setColour (c < 0.0f ? Theme::amber : Theme::text);
+    g.fillEllipse (x - d * 0.5f, track.getCentreY() - d * 0.5f, d, d);
+    g.setColour (Theme::well);
+    g.drawEllipse (x - d * 0.5f, track.getCentreY() - d * 0.5f, d, d, 1.5f);
+
+    if (showValues)
+    {
+        g.setColour (Theme::dim);
+        g.setFont (mkFont (11.0f * s));
+        g.drawText ("avg " + juce::String (avg >= 0.0f ? "+" : "") + juce::String (avg, 2), lab, juce::Justification::centred);
+    }
 }
 
 void MetersPanel::paint (juce::Graphics& g)
@@ -864,7 +950,7 @@ void MetersPanel::paint (juce::Graphics& g)
     const float devDyn   = an.avgPsr.load() - target.psr;
     const float devWid   = an.avgWidthDb.load() - target.widthDb;
 
-    const float w = b.getWidth() / 3.0f;
+    const float w = b.getWidth() * leftShare / 3.0f;
     juce::String vocalHint;
     if (valid && ! vocalSeen) vocalHint = "No vocal detected";
     else if (proc.apvts.getRawParameterValue ("vocRide")->load() > 0.5f)
@@ -875,6 +961,15 @@ void MetersPanel::paint (juce::Graphics& g)
     drawMeter (g, Rectangle<float> (b.getX(),            b.getY(), w, b.getHeight()), 0, devVocal, valid && vocalSeen, vocalHint);
     drawMeter (g, Rectangle<float> (b.getX() + w,        b.getY(), w, b.getHeight()), 1, devDyn,   valid, "");
     drawMeter (g, Rectangle<float> (b.getX() + w * 2.0f, b.getY(), w, b.getHeight()), 2, devWid,   valid, "");
+
+    // coluna da direita: Loudness em cima, Correlation embaixo
+    auto right = b.withTrimmedLeft (w * 3.0f);
+    g.setColour (Theme::edge);
+    g.drawVerticalLine ((int) right.getX(), right.getY() + 12.0f * s, right.getBottom() - 12.0f * s);
+    right = right.reduced (16.0f * s, 10.0f * s);
+    const float half = right.getHeight() * 0.5f;
+    drawLoudness    (g, right.withHeight (half));
+    drawCorrelation (g, right.withTrimmedTop (half + 4.0f * s));
 }
 
 //==============================================================================
@@ -1710,7 +1805,7 @@ void RefProEditor::showSettingsMenu()
 
     m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&settingsBtn), [this] (int r)
     {
-        if (r == 1) proc.analyzer.requestReset();
+        if (r == 1) proc.resetAnalysis();
         else if (r == 30)
         {
             if (proc.isLoopbackOn()) proc.stopLoopback();
@@ -1720,14 +1815,14 @@ void RefProEditor::showSettingsMenu()
                 if (! proc.startLoopback (err))
                     juce::AlertWindow::showMessageBoxAsync (juce::MessageBoxIconType::WarningIcon, "RefPro SILVER", err);
                 else
-                    proc.analyzer.requestReset();
+                    proc.resetAnalysis();
             }
         }
         else if (r == 2) resetEq();
         else if (r == 20 || r == 21)
         {
             setParamG (proc.apvts, "anPost", (float) (r - 20));
-            proc.analyzer.requestReset();
+            proc.resetAnalysis();
         }
         else if (r >= 10 && r <= 13)
             setParamG (proc.apvts, "avg", (float) (r - 10));
