@@ -4,6 +4,7 @@
 #include "Analyzer.h"
 #include "Targets.h"
 #include "Eq.h"
+#include "LoopbackCapture.h"
 
 class RefProProcessor : public juce::AudioProcessor,
                         private juce::AsyncUpdater,
@@ -82,7 +83,19 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     TonalAnalyzer analyzer;
 
+    // Modo "áudio do sistema": analisa o que toca no Spotify/YouTube (loopback WASAPI, só Windows). Não grava nada.
+    bool startLoopback (juce::String& error);
+    void stopLoopback();
+    bool isLoopbackOn() const            { return loopbackOn.load(); }
+    bool isLoopbackAvailable() const     { return LoopbackCapture::isSupported(); }
+    juce::String getLoopbackDevice() const { return juce::String (loopback.getDeviceName()); }
+    bool isStandaloneApp() const         { return wrapperType == wrapperType_Standalone; }
+
 private:
+    LoopbackCapture loopback;
+    std::atomic<bool> loopbackOn { false };
+    juce::SpinLock analyzerLock;
+    double loopbackRate = 0.0;
     static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
     void handleAsyncUpdate() override;
     void parameterChanged (const juce::String& id, float) override { if (id.startsWith ("blend")) ++blendVersion; triggerAsyncUpdate(); }

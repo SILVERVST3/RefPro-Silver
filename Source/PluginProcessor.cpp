@@ -239,6 +239,7 @@ RefProProcessor::~RefProProcessor()
 {
     for (const char* id : { "target", "blendA", "blendB", "blendMix" }) apvts.removeParameterListener (id, this);
     cancelPendingUpdate();
+    loopback.stop();
     if (builder != nullptr) builder->stopThread (10000);
     builder.reset();
 }
@@ -289,6 +290,34 @@ void RefProProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     analyzer.prepare (sampleRate);
 }
 
+bool RefProProcessor::startLoopback (juce::String& error)
+{
+    if (loopbackOn.load()) return true;
+    loopbackRate = 0.0;
+    std::string err;
+    loopbackOn.store (true);     // silencia a entrada do dispositivo (microfone) antes de começar
+    const bool ok = loopback.start ([this] (const float* l, const float* r, int n, double sr)
+    {
+        const juce::SpinLock::ScopedLockType lk (analyzerLock);
+        if (std::abs (sr - loopbackRate) > 0.5) { analyzer.prepare (sr); loopbackRate = sr; }
+        analyzer.process (l, r, n);
+    }, err);
+    if (! ok) { loopbackOn.store (false); error = juce::String (err); return false; }
+    return true;
+}
+
+void RefProProcessor::stopLoopback()
+{
+    if (! loopbackOn.load()) return;
+    loopback.stop();
+    loopbackOn.store (false);
+    {
+        const juce::SpinLock::ScopedLockType lk (analyzerLock);
+        analyzer.prepare (currentSampleRate);
+    }
+    analyzer.requestReset();
+}
+
 bool RefProProcessor::isBusesLayoutSupported (const BusesLayout& l) const
 {
     if (l.getMainInputChannelSet() != l.getMainOutputChannelSet()) return false;
@@ -303,6 +332,15 @@ void RefProProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (n == 0 || buffer.getNumChannels() < 1) return;
 
     static const float taus[] = { 3.0f, 10.0f, 30.0f, 0.0f };
+
+    if (loopbackOn.load())      // modo áudio do sistema: a análise vem da thread de captura; a saída fica muda
+    {
+        const juce::SpinLock::ScopedTryLockType lk (analyzerLock);
+        if (lk.isLocked()) analyzer.setAveragingSeconds (taus[juce::jlimit (0, 3, (int) avgParam->load())]);
+        buffer.clear();
+        return;
+    }
+
     analyzer.setAveragingSeconds (taus[juce::jlimit (0, 3, (int) avgParam->load())]);
 
     const int numCh = juce::jmin (2, buffer.getNumChannels());

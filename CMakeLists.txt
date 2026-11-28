@@ -21,7 +21,7 @@ juce_add_plugin(RefProSilver
     COMPANY_NAME "Silver"
     PLUGIN_MANUFACTURER_CODE Slvr
     PLUGIN_CODE Rfps
-    FORMATS VST3
+    FORMATS VST3 Standalone
     PRODUCT_NAME "RefPro SILVER"
     VST3_CATEGORIES Fx Analyzer
     IS_SYNTH FALSE
@@ -34,6 +34,7 @@ juce_add_plugin(RefProSilver
 target_sources(RefProSilver PRIVATE
     Source/PluginProcessor.cpp
     Source/PluginEditor.cpp
+    Source/LoopbackCapture.cpp
 )
 
 target_compile_definitions(RefProSilver PUBLIC
