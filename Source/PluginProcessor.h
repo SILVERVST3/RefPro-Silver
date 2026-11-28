@@ -3,6 +3,7 @@
 #include "Common.h"
 #include "Analyzer.h"
 #include "Loudness.h"
+#include "VocalAI.h"
 #include "Targets.h"
 #include "Eq.h"
 #include "LoopbackCapture.h"
@@ -84,7 +85,12 @@ public:
     juce::AudioProcessorValueTreeState apvts;
     TonalAnalyzer analyzer;
     LoudnessMeter loudness;                                   // LUFS (BS.1770) + correlação, no mesmo ponto de análise
-    void resetAnalysis() { analyzer.requestReset(); loudness.requestReset(); }
+    VocalAI vocalAI;                                          // Vocal Balance por IA (HTDemucs), em segundo plano
+    void resetAnalysis() { analyzer.requestReset(); loudness.requestReset(); vocalAI.requestReset(); }
+
+    // Vocal Balance: a IA só é usada contra alvos que têm o valor medido pela IA (TargetData::vocalAiDb);
+    // alvos antigos continuam comparados com o detector heurístico (as escalas são diferentes).
+    bool usesVocalAI (const TargetData& t) const { return vocalAI.isActive() && t.hasVocalAI(); }
 
     // Modo "áudio do sistema": analisa o que toca no Spotify/YouTube (loopback WASAPI, só Windows). Não grava nada.
     bool startLoopback (juce::String& error);
@@ -163,7 +169,7 @@ private:
     std::array<DynBand, dynBands> dyn;
     bool dynWasOn = false, detWasOn = false;
     std::atomic<float> dynTv { -6.0f };                       // alvo do Vocal Balance (dB)
-    std::atomic<float> *vocRideParam = nullptr, *vocMaxParam = nullptr;
+    std::atomic<float> *vocRideParam = nullptr, *vocMaxParam = nullptr, *vocAIParam = nullptr;
     struct RideBq { Eq::Coeffs c; double z1 = 0.0, z2 = 0.0; };
     std::array<RideBq, 2> ride;
     float rideDb = 0.0f, rideCoefDb = 999.0f;

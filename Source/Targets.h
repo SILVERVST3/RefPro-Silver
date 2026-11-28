@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Common.h"
+#include <limits>
 
 // Uma curva de referência (alvo). 'centre' está normalizada (média = 0 dB) e
 // 'tol' é a meia-largura da faixa verde/azul em cada banda.
@@ -11,8 +12,15 @@ struct TargetData
     std::array<float, rp::numBands> tol {};
     float psr     = 11.0f;   // alvo do medidor Dynamics (pico - RMS de curto prazo, dB)
     float widthDb = -8.0f;   // alvo do Stereo Width (energia Side / Mid, dB)
-    float vocalDb = -6.0f;   // alvo do Vocal Balance (voz / resto da mix, dB)
+    float vocalDb = -6.0f;   // alvo do Vocal Balance (voz / resto da mix, dB) medido pelo detector heurístico
+    // Mesmo alvo medido com a separação por IA (HTDemucs). As duas medidas NÃO são intercambiáveis
+    // (o heurístico erra por vários dB e às vezes nem detecta a voz), por isso cada alvo guarda as duas.
+    // NaN = alvo antigo, sem valor da IA: o medidor usa o heurístico.
+    float vocalAiDb = std::numeric_limits<float>::quiet_NaN();
     bool  builtIn = true;
+
+    static constexpr float defaultVocalAiDb = -1.0f;   // padrão provisório (master comercial de referência: -0,6 dB)
+    bool hasVocalAI() const { return std::isfinite (vocalAiDb); }
 };
 
 namespace Targets
@@ -86,6 +94,7 @@ namespace Targets
         t.psr = 11.9f;
         t.widthDb = -7.0f;
         t.vocalDb = -5.7f;
+        t.vocalAiDb = TargetData::defaultVocalAiDb;
         t.builtIn = true;
         for (int i = 0; i < rp::numBands; ++i)
         {
@@ -215,6 +224,7 @@ namespace Targets
         t.psr     = 11.0f;    // o arquivo não traz Dynamics / Width / Vocal: usa os padrões
         t.widthDb = -8.0f;
         t.vocalDb = -6.0f;
+        t.vocalAiDb = TargetData::defaultVocalAiDb;
         t.builtIn = false;
         return true;
     }

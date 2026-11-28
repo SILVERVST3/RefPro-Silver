@@ -760,6 +760,16 @@ void MetersPanel::drawMeter (juce::Graphics& g, Rectangle<float> col, int kind, 
     if (kind == 2) Icons::stereo (g, iconR, Theme::dim, th);
     g.setColour (Theme::text);
     g.drawText (label, Rectangle<float> (cx - tw * 0.5f - 2.0f * s, ty, tw + 8.0f * s, 24.0f * s), juce::Justification::centredLeft);
+    if (kind == 0 && proc.usesVocalAI (target))    // selo "AI": medido com separação de voz (HTDemucs)
+    {
+        auto badge = Rectangle<float> (cx + tw * 0.5f + 10.0f * s, ty + 5.0f * s, 22.0f * s, 14.0f * s);
+        g.setColour (accent.withAlpha (0.22f));
+        g.fillRoundedRectangle (badge, 4.0f * s);
+        g.setColour (accent);
+        g.drawRoundedRectangle (badge.reduced (0.5f), 4.0f * s, 1.0f);
+        g.setFont (mkFont (10.0f * s, true));
+        g.drawText ("AI", badge, juce::Justification::centred);
+    }
 
     // trilho
     const float endW = 26.0f * s;
@@ -945,14 +955,19 @@ void MetersPanel::paint (juce::Graphics& g)
     g.drawRoundedRectangle (b.reduced (0.5f), 10.0f * s, 1.0f);
 
     const bool valid = an.hasData.load();
-    const bool vocalSeen = an.vocalConf.load() >= 0.12f;
-    const float devVocal = an.vocalDb.load() - target.vocalDb;
+    const bool useAI = proc.usesVocalAI (target);
+    const bool vocalPending = useAI && ! proc.vocalAI.hasResult.load();     // primeira separação ainda rodando
+    const bool vocalSeen = ! vocalPending && (useAI ? proc.vocalAI.vocalConf.load() >= VocalAI::presentConf
+                                                    : an.vocalConf.load() >= 0.12f);
+    const float devVocal = useAI ? proc.vocalAI.vocalDb.load() - target.vocalAiDb
+                                 : an.vocalDb.load() - target.vocalDb;
     const float devDyn   = an.avgPsr.load() - target.psr;
     const float devWid   = an.avgWidthDb.load() - target.widthDb;
 
     const float w = b.getWidth() * leftShare / 3.0f;
     juce::String vocalHint;
-    if (valid && ! vocalSeen) vocalHint = "No vocal detected";
+    if (valid && vocalPending) vocalHint = "Analyzing vocals (AI)...";
+    else if (valid && ! vocalSeen) vocalHint = "No vocal detected";
     else if (proc.apvts.getRawParameterValue ("vocRide")->load() > 0.5f)
     {
         const float ride = proc.vocRideOut.load();
@@ -1800,6 +1815,13 @@ void RefProEditor::showSettingsMenu()
     m.addSeparator();
     if (proc.isStandaloneApp())
         m.addItem (30, "Analyze system audio (Spotify / YouTube)", proc.isLoopbackAvailable(), proc.isLoopbackOn());
+    {
+        const bool aiOn = proc.apvts.getRawParameterValue ("vocAI")->load() > 0.5f;
+        const bool failed = proc.vocalAI.modelFailed();
+        m.addItem (40, failed ? "AI vocal detection (unavailable: " + proc.vocalAI.getStatus() + ")"
+                              : juce::String ("AI vocal detection (Demucs)"), ! failed, aiOn && ! failed);
+    }
+    m.addSeparator();
     m.addItem (1, "Reset analysis");
     m.addItem (2, "Reset equalizer");
 
@@ -1819,6 +1841,8 @@ void RefProEditor::showSettingsMenu()
             }
         }
         else if (r == 2) resetEq();
+        else if (r == 40)
+            setParamG (proc.apvts, "vocAI", proc.apvts.getRawParameterValue ("vocAI")->load() > 0.5f ? 0.0f : 1.0f);
         else if (r == 20 || r == 21)
         {
             setParamG (proc.apvts, "anPost", (float) (r - 20));

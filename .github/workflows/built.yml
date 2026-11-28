@@ -11,8 +11,31 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Modelo de IA do Vocal Balance (HTDemucs -> ONNX int8). Fica em cache enquanto o script não muda.
+      - name: Cache do modelo HTDemucs
+        id: model-cache
+        uses: actions/cache@v4
+        with:
+          path: model/htdemucs.onnx
+          key: htdemucs-onnx-${{ hashFiles('tools/export_demucs_onnx.py') }}
+
+      - uses: actions/setup-python@v5
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        with:
+          python-version: '3.12'
+
+      - name: Exportar o modelo HTDemucs para ONNX
+        if: steps.model-cache.outputs.cache-hit != 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install julius einops openunmix pyyaml tqdm onnx onnxruntime onnxscript
+          python -m pip install demucs==4.1.0 --no-deps
+          mkdir model
+          python tools/export_demucs_onnx.py model/htdemucs.onnx
+
       - name: Configurar (CMake)
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DREFPRO_DEMUCS_MODEL="${{ github.workspace }}/model/htdemucs.onnx"
 
       - name: Compilar (Release)
         run: cmake --build build --config Release --target RefProSilver_VST3 RefProSilver_Standalone --parallel
@@ -38,8 +61,9 @@ jobs:
           $exe = Get-ChildItem -Path build -Recurse -Filter "RefPro SILVER.exe" | Select-Object -First 1
           if (-not $exe) { throw "Nenhum .exe encontrado" }
           New-Item -ItemType Directory -Force -Path app | Out-Null
-          Copy-Item -Force $exe.FullName app/
-          Get-ChildItem app | Select-Object FullName
+          # .exe + runtime de IA (refpro_onnxruntime.dll), modelo (htdemucs.onnx) e licenças
+          Copy-Item -Recurse -Force (Join-Path $exe.DirectoryName '*') app/
+          Get-ChildItem -Recurse app | Select-Object FullName
 
       - name: Publicar artefato do aplicativo
         uses: actions/upload-artifact@v4

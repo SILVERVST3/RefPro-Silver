@@ -13,8 +13,9 @@ struct RefProProcessor::Builder : public juce::Thread
         fm.registerBasicFormats();
 
         std::vector<std::array<float, rp::numBands>> curves;
-        double psrSum = 0.0, widSum = 0.0, vocSum = 0.0;
-        int nVoc = 0;
+        double psrSum = 0.0, widSum = 0.0, vocSum = 0.0, aiSum = 0.0;
+        int nVoc = 0, nAi = 0;
+        bool aiTried = false;
 
         for (int fi = 0; fi < files.size() && ! threadShouldExit(); ++fi)
         {
@@ -44,7 +45,11 @@ struct RefProProcessor::Builder : public juce::Thread
             curves.push_back (c);
             psrSum += an->avgPsr.load();
             widSum += an->avgWidthDb.load();
+            // Vocal Balance nas duas medidas: heurística (arquivo inteiro) e IA (até 3 trechos de 7,8 s)
             if (an->vocalConf.load() >= 0.12f) { vocSum += an->vocalDb.load(); ++nVoc; }
+            double aiDb = 0.0;
+            if (measureVocalAI (*rd, aiDb)) { aiSum += aiDb; ++nAi; }
+            if (aiUsable) aiTried = true;
         }
 
         if (threadShouldExit()) { owner.finishBuild ({}, "Analysis cancelled"); return; }
@@ -69,8 +74,46 @@ struct RefProProcessor::Builder : public juce::Thread
         t.psr = (float) (psrSum / n);
         t.widthDb = (float) (widSum / n);
         t.vocalDb = nVoc > 0 ? (float) (vocSum / nVoc) : -6.0f;
+        if (aiTried) t.vocalAiDb = nAi > 0 ? (float) (aiSum / nAi) : TargetData::defaultVocalAiDb;
         owner.finishBuild (t, "Target created from " + juce::String (n) + (n == 1 ? " file" : " files"));
     }
+
+    // Mede voz / resto com a IA em até 3 trechos do arquivo (25 / 50 / 75%). false = sem IA ou sem voz.
+    bool measureVocalAI (juce::AudioFormatReader& rd, double& outDb)
+    {
+        aiUsable = owner.vocalAI.isEnabled() && model->isReady();
+        if (! aiUsable) return false;
+
+        const int L = DemucsModel::segment;
+        const int need = (int) std::ceil ((double) L * rd.sampleRate / DemucsModel::sampleRate) + 4;
+        if (rd.lengthInSamples < need) { aiUsable = false; return false; }   // arquivo curto: usa o heurístico
+
+        juce::AudioBuffer<float> host (2, need);
+        std::vector<float> segL ((size_t) L), segR ((size_t) L);
+        double v = 0, r = 0, m = 0;
+        for (double frac : { 0.25, 0.5, 0.75 })
+        {
+            if (threadShouldExit()) return false;
+            const auto start = (juce::int64) ((double) (rd.lengthInSamples - need) * frac);
+            host.clear();
+            rd.read (&host, 0, need, start, true, rd.numChannels > 1);
+            if (rd.numChannels < 2) host.copyFrom (1, 0, host, 0, 0, need);
+            if (host.getRMSLevel (0, 0, need) < 1.0e-3f && host.getRMSLevel (1, 0, need) < 1.0e-3f) continue;   // trecho quase mudo
+            VocalAI::resampleTo44k (host.getReadPointer (0), need, rd.sampleRate, segL.data(), L);
+            VocalAI::resampleTo44k (host.getReadPointer (1), need, rd.sampleRate, segR.data(), L);
+            double sv = 0, sr = 0, sm = 0;
+            if (VocalAI::measureSegment (*model, segL.data(), segR.data(), sv, sr, sm, &token)) { v += sv; r += sr; m += sm; }
+        }
+        if (m <= 0.0 || r <= 0.0 || v / m <= 0.003) return false;     // sem voz relevante
+        outDb = juce::jlimit (-30.0, 30.0, 10.0 * std::log10 (v / r));
+        return true;
+    }
+
+    void cancelAI() { model->cancel (token); }
+
+    juce::SharedResourcePointer<DemucsModel> model;
+    DemucsModel::CancelToken token;
+    bool aiUsable = false;
 
     RefProProcessor& owner;
     juce::Array<juce::File> files;
@@ -110,6 +153,7 @@ juce::AudioProcessorValueTreeState::ParameterLayout RefProProcessor::createLayou
                                                           .withValueFromStringFunction ([] (const juce::String& s) { return s.getFloatValue(); })));
     p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "dynComp", 1 }, "Dynamic Level Comp", true));
     p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "vocRide", 1 }, "Vocal Auto Adjust", false));
+    p.push_back (std::make_unique<juce::AudioParameterBool> (juce::ParameterID { "vocAI", 1 }, "Vocal AI (Demucs)", true));
     p.push_back (std::make_unique<juce::AudioParameterFloat> (juce::ParameterID { "vocMax", 1 }, "Vocal Auto Max",
                     juce::NormalisableRange<float> (0.0f, 4.0f, 0.1f), 2.0f,
                     juce::AudioParameterFloatAttributes().withStringFromValueFunction ([] (float v, int) { return juce::String (v, 1) + " dB"; })
@@ -207,6 +251,7 @@ RefProProcessor::RefProProcessor()
     dynAdaptParam  = apvts.getRawParameterValue ("dynAdapt");
     dynCompParam   = apvts.getRawParameterValue ("dynComp");
     vocRideParam   = apvts.getRawParameterValue ("vocRide");
+    vocAIParam     = apvts.getRawParameterValue ("vocAI");
     vocMaxParam    = apvts.getRawParameterValue ("vocMax");
     for (const char* id : { "target", "blendA", "blendB", "blendMix" }) apvts.addParameterListener (id, this);
     eqParamIds.push_back ("outGain");
@@ -240,7 +285,7 @@ RefProProcessor::~RefProProcessor()
     for (const char* id : { "target", "blendA", "blendB", "blendMix" }) apvts.removeParameterListener (id, this);
     cancelPendingUpdate();
     loopback.stop();
-    if (builder != nullptr) builder->stopThread (10000);
+    if (builder != nullptr) { builder->signalThreadShouldExit(); builder->cancelAI(); builder->stopThread (10000); }
     builder.reset();
 }
 
@@ -289,6 +334,7 @@ void RefProProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
     for (auto& b : eq) b.resetStates();
     analyzer.prepare (sampleRate);
     loudness.prepare (sampleRate);
+    vocalAI.prepare (sampleRate);
 }
 
 bool RefProProcessor::startLoopback (juce::String& error)
@@ -300,9 +346,10 @@ bool RefProProcessor::startLoopback (juce::String& error)
     const bool ok = loopback.start ([this] (const float* l, const float* r, int n, double sr)
     {
         const juce::SpinLock::ScopedLockType lk (analyzerLock);
-        if (std::abs (sr - loopbackRate) > 0.5) { analyzer.prepare (sr); loudness.prepare (sr); loopbackRate = sr; }
+        if (std::abs (sr - loopbackRate) > 0.5) { analyzer.prepare (sr); loudness.prepare (sr); vocalAI.prepare (sr); loopbackRate = sr; }
         analyzer.process (l, r, n);
         loudness.process (l, r, n, 2);
+        vocalAI.push (l, r, n);
     }, err);
     if (! ok) { loopbackOn.store (false); error = juce::String (err); return false; }
     return true;
@@ -317,6 +364,7 @@ void RefProProcessor::stopLoopback()
         const juce::SpinLock::ScopedLockType lk (analyzerLock);
         analyzer.prepare (currentSampleRate);
         loudness.prepare (currentSampleRate);
+        vocalAI.prepare (currentSampleRate);
     }
     resetAnalysis();
 }
@@ -335,6 +383,9 @@ void RefProProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
     if (n == 0 || buffer.getNumChannels() < 1) return;
 
     static const float taus[] = { 3.0f, 10.0f, 30.0f, 0.0f };
+
+    vocalAI.setAveragingSeconds (taus[juce::jlimit (0, 3, (int) avgParam->load())]);
+    vocalAI.setEnabled (vocAIParam->load() > 0.5f);
 
     if (loopbackOn.load())      // modo áudio do sistema: a análise vem da thread de captura; a saída fica muda
     {
@@ -355,6 +406,7 @@ void RefProProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::Midi
         const float* r = buffer.getNumChannels() > 1 ? buffer.getReadPointer (1) : l;
         analyzer.process (l, r, n);
         loudness.process (l, r, n, buffer.getNumChannels());
+        vocalAI.push (l, r, n);
     };
 
     if (! post) analyse();
@@ -856,6 +908,8 @@ TargetData RefProProcessor::makeBlend() const
     t.psr     = A.psr     * (1.0f - mix) + B.psr     * mix;
     t.widthDb = A.widthDb * (1.0f - mix) + B.widthDb * mix;
     t.vocalDb = A.vocalDb * (1.0f - mix) + B.vocalDb * mix;
+    t.vocalAiDb = (A.hasVocalAI() && B.hasVocalAI()) ? A.vocalAiDb * (1.0f - mix) + B.vocalAiDb * mix
+                                                     : std::numeric_limits<float>::quiet_NaN();
     return t;
 }
 
@@ -895,6 +949,8 @@ RefProProcessor::CaptureResult RefProProcessor::captureCurrent()
     t.psr = analyzer.avgPsr.load();
     t.widthDb = analyzer.avgWidthDb.load();
     t.vocalDb = analyzer.vocalConf.load() >= 0.12f ? analyzer.vocalDb.load() : -6.0f;   // sem voz detectada: mantém o padrão
+    if (vocalAI.isActive() && vocalAI.hasResult.load())
+        t.vocalAiDb = vocalAI.vocalConf.load() >= VocalAI::presentConf ? vocalAI.vocalDb.load() : TargetData::defaultVocalAiDb;
     return addTarget (t) >= 0 ? CaptureResult::ok : CaptureResult::full;
 }
 
@@ -961,6 +1017,7 @@ bool RefProProcessor::exportTarget (int targetIndex, const juce::File& file) con
     o->setProperty ("psr", (double) t.psr);
     o->setProperty ("width", (double) t.widthDb);
     o->setProperty ("vocal", (double) t.vocalDb);
+    if (t.hasVocalAI()) o->setProperty ("vocalAI", (double) t.vocalAiDb);
     juce::Array<juce::var> c, tl;
     for (size_t i = 0; i < (size_t) rp::numBands; ++i) { c.add ((double) t.centre[i]); tl.add ((double) t.tol[i]); }
     o->setProperty ("centre", juce::var (c));
@@ -997,6 +1054,7 @@ int RefProProcessor::importTargetFile (const juce::File& file)
     t.psr     = (float) (double) v.getProperty ("psr", 11.0);
     t.widthDb = (float) (double) v.getProperty ("width", -8.0);
     t.vocalDb = (float) (double) v.getProperty ("vocal", -6.0);
+    if (v.hasProperty ("vocalAI")) t.vocalAiDb = (float) (double) v.getProperty ("vocalAI", -1.0);
     return addTarget (t);
 }
 
@@ -1013,7 +1071,7 @@ void RefProProcessor::startBuild (const juce::Array<juce::File>& files, const ju
 
 void RefProProcessor::cancelBuild()
 {
-    if (builder != nullptr) builder->signalThreadShouldExit();
+    if (builder != nullptr) { builder->signalThreadShouldExit(); builder->cancelAI(); }
 }
 
 juce::String RefProProcessor::getBuildMessage() const
@@ -1051,6 +1109,7 @@ void RefProProcessor::getStateInformation (juce::MemoryBlock& dest)
             v.setProperty ("psr", c.psr, nullptr);
             v.setProperty ("width", c.widthDb, nullptr);
             v.setProperty ("vocal", c.vocalDb, nullptr);
+            if (c.hasVocalAI()) v.setProperty ("vocalAI", c.vocalAiDb, nullptr);
             juce::StringArray ce, to;
             for (int i = 0; i < rp::numBands; ++i)
             {
@@ -1089,6 +1148,7 @@ void RefProProcessor::setStateInformation (const void* data, int size)
             t.psr = (float) v.getProperty ("psr", 11.0);
             t.widthDb = (float) v.getProperty ("width", -8.0);
             t.vocalDb = (float) v.getProperty ("vocal", -6.0);
+            if (v.hasProperty ("vocalAI")) t.vocalAiDb = (float) v.getProperty ("vocalAI");
             t.builtIn = false;
             auto ce = juce::StringArray::fromTokens (v.getProperty ("centre").toString(), " ", "");
             auto to = juce::StringArray::fromTokens (v.getProperty ("tol").toString(), " ", "");
