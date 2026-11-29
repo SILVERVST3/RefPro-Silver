@@ -11,12 +11,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # Modelo de IA do Vocal Balance (HTDemucs -> ONNX int8). Fica em cache enquanto o script não muda.
+      # Modelo de IA do Vocal Balance (HTDemucs -> ONNX int8, janela de 3 s). Fica em cache enquanto o script não muda.
       - name: Cache do modelo HTDemucs
         id: model-cache
         uses: actions/cache@v4
         with:
-          path: model/htdemucs.onnx
+          path: model/htdemucs_3s.onnx
           key: htdemucs-onnx-${{ hashFiles('tools/export_demucs_onnx.py') }}
 
       - uses: actions/setup-python@v5
@@ -32,10 +32,10 @@ jobs:
           python -m pip install julius einops openunmix pyyaml tqdm onnx onnxruntime onnxscript
           python -m pip install demucs==4.1.0 --no-deps
           mkdir model
-          python tools/export_demucs_onnx.py model/htdemucs.onnx
+          python tools/export_demucs_onnx.py model/htdemucs_3s.onnx
 
       - name: Configurar (CMake)
-        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DREFPRO_DEMUCS_MODEL="${{ github.workspace }}/model/htdemucs.onnx"
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64 -DREFPRO_DEMUCS_MODEL="${{ github.workspace }}/model/htdemucs_3s.onnx"
 
       - name: Compilar (Release)
         run: cmake --build build --config Release --target RefProSilver_VST3 RefProSilver_Standalone --parallel
@@ -61,7 +61,7 @@ jobs:
           $exe = Get-ChildItem -Path build -Recurse -Filter "RefPro SILVER.exe" | Select-Object -First 1
           if (-not $exe) { throw "Nenhum .exe encontrado" }
           New-Item -ItemType Directory -Force -Path app | Out-Null
-          # .exe + runtime de IA (refpro_onnxruntime.dll), modelo (htdemucs.onnx) e licenças
+          # .exe + runtime de IA (refpro_onnxruntime.dll), modelo (htdemucs_3s.onnx) e licenças
           Copy-Item -Recurse -Force (Join-Path $exe.DirectoryName '*') app/
           Get-ChildItem -Recurse app | Select-Object FullName
 

@@ -3,9 +3,13 @@
 Uso:  pip install torch --index-url https://download.pytorch.org/whl/cpu
       pip install julius einops openunmix pyyaml tqdm onnx onnxruntime onnxscript
       pip install demucs==4.1.0 --no-deps
-      python tools/export_demucs_onnx.py build/htdemucs.onnx
+      python tools/export_demucs_onnx.py build/htdemucs_3s.onnx [segundos=3]
 
-Entradas : mix [1, 2, L]  (L = segmento de treino, 343980 amostras @ 44,1 kHz)
+Janela curta (3 s = 132300 amostras @ 44,1 kHz) em vez do segmento de treino de 7,8 s: o plugin separa
+uma janela deslizante a cada 2 s e só usa o miolo dela (as bordas sem contexto são descartadas).
+Medido contra a janela de 7,8 s: erro médio ~0,4 dB no Vocal Balance, ~4x menos CPU por janela.
+
+Entradas : mix [1, 2, L]  (L = segundos * 44100 amostras)
            mag [1, 4, 2048, T]  (STFT complexa da mistura, re/im como canais; T = ceil(L/1024))
 Saídas   : zspec [1, 4 fontes, 4, 2048, T]  espectro complexo de cada fonte (re/im como canais)
            xt    [1, 4 fontes, 2, L]         ramo temporal de cada fonte
@@ -92,7 +96,7 @@ class Core(torch.nn.Module):
         return x, xt
 
 
-def main(out_path):
+def main(out_path, seconds=3.0):
     import os, tempfile
     from onnxruntime.quantization import quantize_dynamic, QuantType
     from onnxruntime.quantization.shape_inference import quant_pre_process
@@ -100,9 +104,10 @@ def main(out_path):
     torch.backends.mha.set_fastpath_enabled(False)   # o atalho nativo de atenção não exporta para ONNX
     bag = get_model("htdemucs")
     m = bag.models[0].eval()
-    L = int(m.segment * m.samplerate)
+    L = int(round(seconds * m.samplerate))
     T = int(math.ceil(L / m.hop_length))
-    assert (L, T, m.nfft, m.hop_length) == (343980, 336, 4096, 1024), "parâmetros diferentes de Source/Demucs.h"
+    assert (m.samplerate, m.nfft, m.hop_length) == (44100, 4096, 1024), "parâmetros diferentes de Source/Demucs.h"
+    assert L <= int(m.segment * m.samplerate), "janela maior que o segmento de treino"
     assert m.sources == ["drums", "bass", "other", "vocals"]
     core = Core(m).eval()
     mix = torch.randn(1, 2, L) * 0.1
@@ -123,4 +128,4 @@ def main(out_path):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else "htdemucs.onnx")
+    main(sys.argv[1] if len(sys.argv) > 1 else "htdemucs_3s.onnx", float(sys.argv[2]) if len(sys.argv) > 2 else 3.0)

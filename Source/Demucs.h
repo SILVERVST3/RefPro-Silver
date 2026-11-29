@@ -8,7 +8,7 @@
 
 // Separação de fontes com HTDemucs (Meta, licença MIT) rodando no ONNX Runtime (Microsoft, licença MIT).
 //
-//  - O núcleo da rede vem de tools/export_demucs_onnx.py (htdemucs.onnx); a STFT de entrada e a
+//  - O núcleo da rede vem de tools/export_demucs_onnx.py (htdemucs_3s.onnx); a STFT de entrada e a
 //    iSTFT de saída são feitas aqui, reproduzindo exatamente HTDemucs._spec / _ispec.
 //  - O runtime (refpro_onnxruntime.dll) e o modelo são carregados em tempo de execução, a partir
 //    da pasta do plugin (Contents/x86_64-win e Contents/Resources) ou do .exe do app. Se faltarem,
@@ -19,11 +19,15 @@ class DemucsModel
 {
 public:
     static constexpr int sampleRate  = 44100;
-    static constexpr int segment     = 343980;                    // 7,8 s (segmento de treino)
+    // Janela curta de 3 s (o treino usou 7,8 s): ~4x menos CPU por janela. As bordas não têm contexto,
+    // então só o miolo [regionStart, regionEnd) é medido (erro ~0,5 dB contra a janela de 7,8 s).
+    static constexpr int segment     = 132300;                    // 3 s
+    static constexpr int regionStart = 22050;                     // 0,5 s
+    static constexpr int regionEnd   = 110250;                    // 2,5 s
     static constexpr int nfft        = 4096;
     static constexpr int hop         = 1024;
     static constexpr int bins        = nfft / 2;                  // o bin de Nyquist é descartado
-    static constexpr int frames      = (segment + hop - 1) / hop; // 336
+    static constexpr int frames      = (segment + hop - 1) / hop; // 130
     static constexpr int numSources  = 4;                         // drums, bass, other, vocals
     static constexpr int vocalsIndex = 3;
 

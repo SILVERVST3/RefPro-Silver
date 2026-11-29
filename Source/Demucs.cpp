@@ -167,9 +167,9 @@ bool DemucsModel::isReady()
     impl->tried = true;
 
     const auto dll   = findNextToPlugin ("refpro_onnxruntime.dll");
-    const auto model = findNextToPlugin ("htdemucs.onnx");
+    const auto model = findNextToPlugin ("htdemucs_3s.onnx");
     if (! dll.existsAsFile())   { impl->status = "AI runtime (refpro_onnxruntime.dll) not found"; return false; }
-    if (! model.existsAsFile()) { impl->status = "AI model (htdemucs.onnx) not found"; return false; }
+    if (! model.existsAsFile()) { impl->status = "AI model (htdemucs_3s.onnx) not found"; return false; }
     if (! impl->lib.open (dll.getFullPathName())) { impl->status = "Could not load the AI runtime"; return false; }
 
     using GetApiBaseFn = const OrtApiBase* (ORT_API_CALL*) ();
@@ -193,6 +193,21 @@ bool DemucsModel::isReady()
    #endif
     if (so != nullptr) api->ReleaseSessionOptions (so);
     ok = ok && impl->check (api->CreateCpuMemoryInfo (OrtArenaAllocator, OrtMemTypeDefault, &impl->mem));
+
+    // o modelo tem que ter o mesmo tamanho de janela deste código
+    if (ok)
+    {
+        OrtTypeInfo* ti = nullptr;
+        const OrtTensorTypeAndShapeInfo* sh = nullptr;
+        size_t nd = 0;
+        int64_t dims[3] {};
+        ok = impl->check (api->SessionGetInputTypeInfo (impl->session, 0, &ti))
+          && impl->check (api->CastTypeInfoToTensorInfo (ti, &sh))
+          && impl->check (api->GetDimensionsCount (sh, &nd))
+          && nd == 3 && impl->check (api->GetDimensions (sh, dims, 3));
+        if (ti != nullptr) api->ReleaseTypeInfo (ti);
+        if (ok && dims[2] != segment) { impl->status = "AI model has the wrong window size"; ok = false; }
+    }
 
     impl->ok = ok;
     if (ok) impl->status = "AI vocal detection ready (HTDemucs)";

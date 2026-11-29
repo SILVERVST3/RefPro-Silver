@@ -24,8 +24,10 @@ O áudio passa intacto; o plugin só mede.
   - Display: faixa "Dynamic EQ (dB)" com cortes para baixo (laranja) e boosts para cima (azul-esverdeado), mais a curva do ganho total em laranja. Os limites de frequência (Dynamic Low/High Limit) ficam nos parâmetros do plugin no REAPER
 - **Auto ±2 dB (Vocal Balance)**: botão sob o medidor. Quando o nível da voz sai da faixa ótima (±1,5 dB do alvo), aplica até ±2 dB de correção no canal **centro (mid)** da região vocal (~300 Hz-3,5 kHz), com ataque lento (1,5 s) e release de 3 s. Só atua quando há voz detectada. A medição vem do detector antes da correção (sem realimentação). O limite (*Vocal Auto Max*) é um parâmetro do plugin. Ordem do sinal: EQ estático -> EQ dinâmico -> ajuste da voz
 - **Vocal Balance com IA (HTDemucs)**: a voz é separada da mix por rede neural (HTDemucs da Meta, licença MIT, rodando no ONNX Runtime da Microsoft) e o medidor compara voz ÷ resto da mix na faixa 250 Hz-5 kHz. Selo **AI** ao lado do título quando está em uso.
-  - Roda numa thread de baixa prioridade, em 1 núcleo: separa os últimos 7,8 s (~6-8 s de CPU por trecho) e depois descansa o mesmo tempo, então usa no máximo ~meio núcleo e atualiza a cada ~12-15 s. Antes do primeiro resultado aparece *Analyzing vocals (AI)...*. A média segue o *Averaging* (ou a música inteira). Silêncio não gasta CPU
-  - Funciona no DAW e no modo áudio do sistema. *Analyze audio files* mede 3 trechos de cada arquivo (25 / 50 / 75%)
+  - **Janela deslizante**: a cada 2 s uma thread de baixa prioridade separa os últimos 3 s e mede só o miolo (0,5-2,5 s), então as medidas se emendam sem buracos. O primeiro valor aparece em ~5 s (antes: ~15 s) e depois atualiza a cada 2 s (antes: 12-15 s), mostrando o áudio de ~2-4 s atrás. Antes do primeiro resultado aparece *Analyzing vocals (AI)...*. A média segue o *Averaging* (ou a música inteira). Silêncio não gasta CPU
+  - Custo: ~1,7 s de CPU (1 núcleo) por janela, ou seja ~0,85 núcleo enquanto toca. Em CPU lenta o passo aumenta sozinho
+  - Precisão: a janela de 3 s erra em média ~0,5 dB por medida de 2 s contra a janela de treino de 7,8 s (média da música: ≤ 0,4 dB), medido em 4 músicas
+  - Funciona no DAW e no modo áudio do sistema. *Analyze audio files* mede 10 janelas de 3 s em cada arquivo (5% a 95%)
   - Cada alvo guarda **duas** medidas da voz: a da IA (`vocalAI` no `.rptarget`) e a heurística (`vocal`). Elas não são intercambiáveis (nos testes a diferença variou de 0,2 a 10 dB, e o heurístico às vezes nem detecta uma voz evidente), então a IA só é usada contra alvos que têm o valor da IA: All-Purpose, alvos do TBC e alvos novos de *Capture* / *Analyze*. Alvos antigos continuam com o heurístico (sem o selo AI) até serem recriados
   - O alvo de voz da IA no All-Purpose (-1 dB) é provisório: vem de um único master comercial (-0,6 dB). Para um alvo confiável, analise as suas referências com *Analyze audio files*
   - Liga/desliga em ⚙ → *AI vocal detection (Demucs)* (parâmetro *Vocal AI*). Sem o runtime ou o modelo, o item mostra o motivo e o plugin usa o heurístico
@@ -44,12 +46,12 @@ O áudio passa intacto; o plugin só mede.
 O workflow também exporta o modelo de IA (`tools/export_demucs_onnx.py`: baixa o HTDemucs pré-treinado, exporta o núcleo da rede para ONNX e quantiza as camadas lineares em int8, ~110 MB; fica em cache) e baixa o ONNX Runtime 1.32.0 do NuGet (hash SHA-256 conferido). Compilando localmente:
 
 ```
-python tools/export_demucs_onnx.py build/htdemucs.onnx      # requisitos no topo do script
-cmake -B build -G "Visual Studio 17 2022" -A x64 -DREFPRO_DEMUCS_MODEL=build/htdemucs.onnx
+python tools/export_demucs_onnx.py build/htdemucs_3s.onnx      # requisitos no topo do script
+cmake -B build -G "Visual Studio 17 2022" -A x64 -DREFPRO_DEMUCS_MODEL=build/htdemucs_3s.onnx
 cmake --build build --config Release --target RefProSilver_VST3 RefProSilver_Standalone
 ```
 
-`-DREFPRO_ORT_DIR=<pacote NuGet extraído>` evita o download do runtime; `-DREFPRO_VOCAL_AI=OFF` compila sem IA. O bundle `.vst3` leva `refpro_onnxruntime.dll` (em `Contents/x86_64-win`), `htdemucs.onnx` e as licenças (em `Contents/Resources`); o app leva os mesmos arquivos ao lado do `.exe`.
+`-DREFPRO_ORT_DIR=<pacote NuGet extraído>` evita o download do runtime; `-DREFPRO_VOCAL_AI=OFF` compila sem IA. O bundle `.vst3` leva `refpro_onnxruntime.dll` (em `Contents/x86_64-win`), `htdemucs_3s.onnx` e as licenças (em `Contents/Resources`); o app leva os mesmos arquivos ao lado do `.exe`.
 
 ## Instalar no REAPER
 1. Copie a pasta `RefPro SILVER.vst3` inteira (com `Contents/Resources`) para `C:\Program Files\Common Files\VST3\`.

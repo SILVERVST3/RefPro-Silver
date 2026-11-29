@@ -60,14 +60,14 @@ target_link_libraries(RefProSilver
 # ---------------------------------------------------------------------------
 # Vocal Balance por IA: HTDemucs (Meta, MIT) no ONNX Runtime (Microsoft, MIT)
 #  - REFPRO_ORT_DIR       : pacote NuGet Microsoft.ML.OnnxRuntime já extraído (senão é baixado)
-#  - REFPRO_DEMUCS_MODEL  : htdemucs.onnx gerado por tools/export_demucs_onnx.py
+#  - REFPRO_DEMUCS_MODEL  : htdemucs_3s.onnx gerado por tools/export_demucs_onnx.py
 # O runtime é carregado em tempo de execução (refpro_onnxruntime.dll ao lado do plugin): sem ele ou sem
 # o modelo, o plugin funciona normalmente com o detector de voz heurístico.
 option(REFPRO_VOCAL_AI "Build the AI vocal detection (ONNX Runtime + HTDemucs)" ON)
 set(REFPRO_ORT_VERSION "1.32.0")
 set(REFPRO_ORT_SHA256 "A9150BC2992CBBB6722070DA9910E1FFA989A8BFC67BDD5BB8E745CA755641DB")
 set(REFPRO_ORT_DIR "" CACHE PATH "Extracted Microsoft.ML.OnnxRuntime NuGet package")
-set(REFPRO_DEMUCS_MODEL "" CACHE FILEPATH "htdemucs.onnx (tools/export_demucs_onnx.py)")
+set(REFPRO_DEMUCS_MODEL "" CACHE FILEPATH "htdemucs_3s.onnx (tools/export_demucs_onnx.py)")
 
 if(REFPRO_VOCAL_AI AND WIN32)
     file(TO_CMAKE_PATH "${REFPRO_ORT_DIR}" REFPRO_ORT_DIR)
@@ -101,7 +101,7 @@ if(REFPRO_VOCAL_AI AND WIN32)
         if(_model AND EXISTS "${_model}")
             message(STATUS "Vocal AI model: ${_model}")
         else()
-            message(WARNING "REFPRO_DEMUCS_MODEL not set: the build has no htdemucs.onnx (vocal AI falls back to the heuristic)")
+            message(WARNING "REFPRO_DEMUCS_MODEL not set: the build has no htdemucs_3s.onnx (vocal AI falls back to the heuristic)")
             set(_model "")
         endif()
 
@@ -115,7 +115,7 @@ if(REFPRO_VOCAL_AI AND WIN32)
                 VERBATIM)
             if(_model)
                 add_custom_command(TARGET RefProSilver_VST3 POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_model}" "${_vst3_bin}/../Resources/htdemucs.onnx"
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_model}" "${_vst3_bin}/../Resources/htdemucs_3s.onnx"
                     VERBATIM)
             endif()
         endif()
@@ -130,7 +130,7 @@ if(REFPRO_VOCAL_AI AND WIN32)
                 VERBATIM)
             if(_model)
                 add_custom_command(TARGET RefProSilver_Standalone POST_BUILD
-                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_model}" "${_app_bin}/htdemucs.onnx"
+                    COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_model}" "${_app_bin}/htdemucs_3s.onnx"
                     VERBATIM)
             endif()
         endif()

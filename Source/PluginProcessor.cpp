@@ -45,7 +45,7 @@ struct RefProProcessor::Builder : public juce::Thread
             curves.push_back (c);
             psrSum += an->avgPsr.load();
             widSum += an->avgWidthDb.load();
-            // Vocal Balance nas duas medidas: heurística (arquivo inteiro) e IA (até 3 trechos de 7,8 s)
+            // Vocal Balance nas duas medidas: heurística (arquivo inteiro) e IA (10 janelas de 3 s)
             if (an->vocalConf.load() >= 0.12f) { vocSum += an->vocalDb.load(); ++nVoc; }
             double aiDb = 0.0;
             if (measureVocalAI (*rd, aiDb)) { aiSum += aiDb; ++nAi; }
@@ -78,7 +78,8 @@ struct RefProProcessor::Builder : public juce::Thread
         owner.finishBuild (t, "Target created from " + juce::String (n) + (n == 1 ? " file" : " files"));
     }
 
-    // Mede voz / resto com a IA em até 3 trechos do arquivo (25 / 50 / 75%). false = sem IA ou sem voz.
+    // Mede voz / resto com a IA em 10 janelas de 3 s espalhadas pelo arquivo (5% a 95%; ~20 s de miolo
+    // medido, ~17 s de CPU por arquivo). false = sem IA ou sem voz.
     bool measureVocalAI (juce::AudioFormatReader& rd, double& outDb)
     {
         aiUsable = owner.vocalAI.isEnabled() && model->isReady();
@@ -91,8 +92,10 @@ struct RefProProcessor::Builder : public juce::Thread
         juce::AudioBuffer<float> host (2, need);
         std::vector<float> segL ((size_t) L), segR ((size_t) L);
         double v = 0, r = 0, m = 0;
-        for (double frac : { 0.25, 0.5, 0.75 })
+        constexpr int numWindows = 10;
+        for (int k = 0; k < numWindows; ++k)
         {
+            const double frac = 0.05 + 0.9 * k / (numWindows - 1);
             if (threadShouldExit()) return false;
             const auto start = (juce::int64) ((double) (rd.lengthInSamples - need) * frac);
             host.clear();
@@ -104,7 +107,7 @@ struct RefProProcessor::Builder : public juce::Thread
             double sv = 0, sr = 0, sm = 0;
             if (VocalAI::measureSegment (*model, segL.data(), segR.data(), sv, sr, sm, &token)) { v += sv; r += sr; m += sm; }
         }
-        if (m <= 0.0 || r <= 0.0 || v / m <= 0.003) return false;     // sem voz relevante
+        if (m <= 0.0 || r <= 0.0 || v / m <= VocalAI::presentRatio) return false;     // sem voz relevante
         outDb = juce::jlimit (-30.0, 30.0, 10.0 * std::log10 (v / r));
         return true;
     }

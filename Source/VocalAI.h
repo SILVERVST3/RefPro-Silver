@@ -4,11 +4,12 @@
 
 // Vocal Balance por IA (HTDemucs).
 //  - A thread de áudio só copia amostras para um buffer circular (sem travas, sem alocação).
-//  - Uma thread de baixa prioridade pega os últimos 7,8 s, converte para 44,1 kHz, separa a voz e
-//    mede voz / resto da mix na faixa 250 Hz - 5 kHz (a mesma definição do detector heurístico, para
-//    os alvos existentes continuarem válidos).
-//  - Depois de cada análise a thread descansa o mesmo tempo que gastou: ~meio núcleo de CPU no máximo.
-//    O medidor atualiza a cada ~10-15 s; a média segue o "Averaging" do plugin (ou a música inteira).
+//  - Janela deslizante: a cada 2 s uma thread de baixa prioridade pega os últimos 3 s, converte para
+//    44,1 kHz, separa a voz e mede voz / resto da mix na faixa 250 Hz - 5 kHz, só no miolo da janela
+//    (0,5-2,5 s; as bordas não têm contexto). As regiões de 2 s se emendam sem buracos.
+//  - 1 thread do ONNX Runtime: ~1,7 s por janela, ou seja ~0,85 núcleo enquanto toca. Primeiro valor
+//    em ~5 s; depois atualiza a cada 2 s mostrando o áudio de ~2-4 s atrás. Em CPU lenta o passo
+//    aumenta sozinho (sempre pega a janela mais recente). A média segue o "Averaging" do plugin.
 class VocalAI : private juce::Thread
 {
 public:
@@ -63,27 +64,31 @@ public:
 
     std::atomic<float> vocalDb { -6.0f }, vocalConf { 0.0f };
     static constexpr float presentConf = 0.3f;      // vocalConf acima disso = há voz
+    // Voz "presente" num trecho: energia da voz > 4% da mix na faixa (-14 dB). Trechos com voz ficam em
+    // 0,3-0,7; sem voz, a janela de 3 s ainda vaza ~2% (a de 7,8 s vazava ~0,05%), por isso não dá para usar menos.
+    static constexpr double presentRatio = 0.04;
     std::atomic<bool>  hasResult { false };
 
-    // Mede voz / resto (dB, faixa 250 Hz - 5 kHz) num trecho a 44,1 kHz de 'DemucsModel::segment' amostras.
-    // Devolve false se não deu para separar. 'vocalEnergy'/'restEnergy'/'mixEnergy' são as potências da faixa.
+    // Separa um trecho a 44,1 kHz de 'DemucsModel::segment' amostras e mede, só no miolo
+    // [regionStart, regionEnd), as potências da faixa 250 Hz - 5 kHz da voz, do resto e da mix.
+    // Devolve false se não deu para separar.
     static bool measureSegment (DemucsModel& m, const float* l, const float* r,
                                 double& vocalEnergy, double& restEnergy, double& mixEnergy,
                                 DemucsModel::CancelToken* tok = nullptr)
     {
         std::vector<float> vl, vr;
         if (! m.separateVocals (l, r, vl, vr, tok)) return false;
-        const int L = DemucsModel::segment;
-        std::vector<float> rest ((size_t) L);
+        const int a = DemucsModel::regionStart, n = DemucsModel::regionEnd - DemucsModel::regionStart;
+        std::vector<float> rest ((size_t) n);
         vocalEnergy = restEnergy = mixEnergy = 0.0;
         for (int ch = 0; ch < 2; ++ch)
         {
-            const float* x = ch == 0 ? l : r;
-            const auto& v  = ch == 0 ? vl : vr;
-            for (int i = 0; i < L; ++i) rest[(size_t) i] = x[i] - v[(size_t) i];
-            vocalEnergy += bandEnergy (v.data(), L);
-            restEnergy  += bandEnergy (rest.data(), L);
-            mixEnergy   += bandEnergy (x, L);
+            const float* x = (ch == 0 ? l : r) + a;
+            const float* v = (ch == 0 ? vl : vr).data() + a;
+            for (int i = 0; i < n; ++i) rest[(size_t) i] = x[i] - v[i];
+            vocalEnergy += bandEnergy (v, n);
+            restEnergy  += bandEnergy (rest.data(), n);
+            mixEnergy   += bandEnergy (x, n);
         }
         return true;
     }
@@ -130,6 +135,7 @@ public:
 
 private:
     static constexpr int ringSize = 1 << 21;            // ~10,9 s a 192 kHz por canal (8 MB no total)
+    static constexpr double hopSeconds = (double) (DemucsModel::regionEnd - DemucsModel::regionStart) / DemucsModel::sampleRate;   // 2 s
 
     void run() override
     {
@@ -157,8 +163,9 @@ private:
 
             const double sr = sampleRate.load();
             const int need = (int) std::ceil ((double) L * sr / DemucsModel::sampleRate) + 4;
+            const juce::int64 hopHost = (juce::int64) (hopSeconds * sr);
             const juce::int64 w = written.load (std::memory_order_acquire);
-            if (need > ringSize - 65536 || w < need || w - lastUsed < need / 2) { wait (250); continue; }   // espera áudio novo
+            if (need > ringSize - 65536 || w < need || (lastUsed > 0 && w - lastUsed < hopHost)) { wait (40); continue; }   // espera áudio novo
 
             hostL.resize ((size_t) need); hostR.resize ((size_t) need);
             for (int i = 0; i < need; ++i)
@@ -177,10 +184,8 @@ private:
             resampleTo44k (hostL.data(), need, sr, segL.data(), L);
             resampleTo44k (hostR.data(), need, sr, segR.data(), L);
 
-            const auto t0 = juce::Time::getMillisecondCounterHiRes();
             double v = 0, r = 0, m = 0;
             const bool ok = measureSegment (*model, segL.data(), segR.data(), v, r, m, &token);
-            const double spent = juce::Time::getMillisecondCounterHiRes() - t0;
             if (threadShouldExit()) break;
             if (! ok || resetFlag.load()) continue;
 
@@ -191,15 +196,13 @@ private:
             if (t > 0.0f) a = std::max (a, 1.0 - std::exp (-dt / (double) t));
             avgV += a * (v - avgV);
             avgR += a * (r - avgR);
-            const double present = (m > 0.0 && v / m > 0.003) ? 1.0 : 0.0;        // voz a mais de -25 dB da mix na faixa
-            confAvg += (count == 1 ? 1.0 : std::max (a, 0.35)) * (present - confAvg);
+            const double present = (m > 0.0 && v / m > presentRatio) ? 1.0 : 0.0;
+            confAvg += (count == 1 ? 1.0 : std::max (a, 0.2)) * (present - confAvg);
 
             vocalConf.store ((float) confAvg);
             if (avgV > 0.0 && avgR > 0.0)
                 vocalDb.store ((float) juce::jlimit (-30.0, 30.0, 10.0 * std::log10 (avgV / avgR)));
             hasResult.store (true);
-
-            wait ((int) juce::jlimit (500.0, 20000.0, spent));       // descansa o mesmo tempo que gastou
         }
     }
 
